@@ -29,12 +29,43 @@ def transcribe(path: Path, engine: str, context: str = "") -> list[Segment]:
     raise ValueError(f"unknown engine {engine!r}; choose from {list(ASR_MODELS)}")
 
 
+ENCODER_WINDOW_S = 60  # encode audio in 1-min windows: peak memory no longer grows with pass length
+ENCODER_CONTEXT_S = 2  # extra audio on each side of a window, cropped after encoding
+ENCODER_HOP = 3200  # samples (24 kHz) per speech-feature frame
+
+
+def _windowed_encoder(model):
+    """Wrap model.encode_speech so long passes are encoded window by window (same features, less memory)."""
+    import mlx.core as mx
+
+    full = model.encode_speech
+    win, ctx = ENCODER_WINDOW_S * VIBEVOICE_SR, ENCODER_CONTEXT_S * VIBEVOICE_SR
+
+    def encode(speech, verbose: bool = False):
+        n = speech.shape[-1]
+        if n <= win + 2 * ctx:
+            return full(speech, verbose=verbose)
+        parts = []
+        for start in range(0, n, win):
+            a, b = max(0, start - ctx), min(n, start + win + ctx)
+            feats = full(speech[..., a:b])
+            lo = (start - a) // ENCODER_HOP
+            hi = lo + -(-(min(start + win, n) - start) // ENCODER_HOP)  # ceil: frames for this window
+            parts.append(feats[:, lo:hi])
+            mx.eval(parts[-1])
+            mx.clear_cache()
+        return mx.concatenate(parts, axis=1)
+
+    return encode
+
+
 def _vibevoice(path: Path, context: str) -> list[Segment]:
     """Diarized ASR. Speaker ids restart per chunk, so later chunks get a `/pN` suffix."""
     import mlx.core as mx
     from mlx_audio.stt import load
 
     model = load(ASR_MODELS["vibevoice"])
+    model.encode_speech = _windowed_encoder(model)
     mono = load_stereo(path, VIBEVOICE_SR).mean(axis=1)
     step = int(VIBEVOICE_CHUNK_MIN * 60 * VIBEVOICE_SR)
     segments: list[Segment] = []

@@ -70,7 +70,7 @@ It installs ffmpeg + uv (via Homebrew), the `verbatim` command and the recorder,
 | Memory | Speech model | Summary model | Download |
 |---|---|---|---|
 | ≥32 GB | VibeVoice-ASR bf16 (~18 GB) | Qwen3.6-35B-A3B 4-bit (~20 GB) | ~37 GB |
-| <32 GB (e.g. 16 GB) | VibeVoice-ASR 4-bit (~6 GB), 20-min passes | Qwen3.5-9B 4-bit (~6 GB) | ~12 GB |
+| <32 GB (e.g. 16 GB) | VibeVoice-ASR 4-bit (~6 GB), 25-min passes, peak ~8 GB | Qwen3.5-9B 4-bit (~6 GB) | ~12 GB |
 
 `verbatim config` shows which one is in use; `llm` in the config file overrides the summary model. Close heavy apps while it transcribes on a 16 GB Mac.
 

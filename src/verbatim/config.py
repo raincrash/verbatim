@@ -30,7 +30,7 @@ ASR_MODELS = {
 }
 # 35B MoE ≈ 20 GB; the 9B dense model ≈ 6 GB
 DEFAULT_LLM = "mlx-community/Qwen3.5-9B-4bit" if SMALL_MAC else "mlx-community/Qwen3.6-35B-A3B-4bit"
-VIBEVOICE_CHUNK_MIN = 20.0 if SMALL_MAC else 55.0  # minutes per ASR pass (memory grows with length)
+VIBEVOICE_CHUNK_MIN = 25.0 if SMALL_MAC else 55.0  # minutes per ASR pass; 4-bit drops words on longer passes
 
 SAMPLE_RATE = 16_000  # used for channel analysis (speaker labelling)
 ANARLOG_SESSIONS_DIR = Path.home() / "Library/Application Support/anarlog/sessions"
