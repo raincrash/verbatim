@@ -11,15 +11,30 @@ import tomllib
 from dataclasses import dataclass, field, fields
 from pathlib import Path
 
+
+def ram_gb() -> float:
+    """Physical memory; $VERBATIM_RAM_GB overrides it (to test the small-Mac setup on a big one)."""
+    if os.environ.get("VERBATIM_RAM_GB"):
+        return float(os.environ["VERBATIM_RAM_GB"])
+    return os.sysconf("SC_PAGE_SIZE") * os.sysconf("SC_PHYS_PAGES") / 2**30
+
+
+# Macs with < 32 GB (e.g. 16 GB) get 4-bit / smaller models (~6 GB each) and shorter ASR passes.
+SMALL_MAC = ram_gb() < 32
+
 ASR_MODELS = {
-    "vibevoice": "mlx-community/VibeVoice-ASR-bf16",  # diarized, up to ~60 min per pass
+    # diarized, up to ~60 min per pass; bf16 ≈ 18 GB, 4-bit ≈ 6 GB
+    "vibevoice": "mlx-community/VibeVoice-ASR-4bit" if SMALL_MAC else "mlx-community/VibeVoice-ASR-bf16",
     "parakeet": "mlx-community/parakeet-tdt-0.6b-v3",  # fastest, English-centric, no diarization
     "whisper": "mlx-community/whisper-large-v3-turbo",  # 99 languages, no diarization
 }
-DEFAULT_LLM = "mlx-community/Qwen3.6-35B-A3B-4bit"
+# 35B MoE ≈ 20 GB; the 9B dense model ≈ 6 GB
+DEFAULT_LLM = "mlx-community/Qwen3.5-9B-4bit" if SMALL_MAC else "mlx-community/Qwen3.6-35B-A3B-4bit"
+VIBEVOICE_CHUNK_MIN = 20.0 if SMALL_MAC else 55.0  # minutes per ASR pass (memory grows with length)
 
 SAMPLE_RATE = 16_000  # used for channel analysis (speaker labelling)
 ANARLOG_SESSIONS_DIR = Path.home() / "Library/Application Support/anarlog/sessions"
+RECORDINGS_DIR = Path.home() / "Library/Application Support/verbatim/recordings"
 
 
 def _default_output_dir() -> Path:
@@ -44,6 +59,7 @@ class Settings:
     llm: str = DEFAULT_LLM
     mic_channel: int = 1  # Anarlog: channel 1 = your mic, channel 2 = call audio
     sessions_dir: Path = field(default_factory=lambda: ANARLOG_SESSIONS_DIR)
+    recordings_dir: Path = field(default_factory=lambda: RECORDINGS_DIR)  # made by `verbatim record`
     output_dir: Path = field(default_factory=_default_output_dir)
 
     @classmethod
@@ -56,7 +72,7 @@ class Settings:
         unknown = set(data) - known
         if unknown:
             raise ValueError(f"{path}: unknown setting(s) {sorted(unknown)}; allowed: {sorted(known)}")
-        for key in ("sessions_dir", "output_dir"):
+        for key in ("sessions_dir", "recordings_dir", "output_dir"):
             if key in data:
                 data[key] = Path(data[key]).expanduser()
         if data.get("engine", "vibevoice") not in ASR_MODELS:

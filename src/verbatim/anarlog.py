@@ -6,7 +6,7 @@ import json
 import re
 import shutil
 import subprocess
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 
@@ -20,6 +20,7 @@ class Session:
     title: str = "Untitled"
     started_at: str | None = None  # ISO timestamp from Anarlog; falls back to the file's mtime
     from_anarlog: bool = True
+    names: list[str] = field(default_factory=list)  # people known to be on the call (e.g. calendar attendees)
 
     @property
     def date(self) -> datetime:

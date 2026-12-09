@@ -6,12 +6,16 @@ import re
 from pathlib import Path
 
 from .audio import load_stereo
-from .config import ASR_MODELS
+from .config import ASR_MODELS, VIBEVOICE_CHUNK_MIN
 from .transcript import Segment
 
 VIBEVOICE_SR = 24_000
-VIBEVOICE_CHUNK_MIN = 55.0  # the model handles ~60 min per pass; longer recordings are split
 _NON_SPEECH = re.compile(r"[\[(][^\])]*[\])]")  # [Music], (Silence), ...
+
+
+def max_tokens_for(seconds: float) -> int:
+    """Token budget for one VibeVoice pass: generous for real speech, short enough to cut off a loop."""
+    return int(min(32768, 256 + 12 * seconds))
 
 
 def transcribe(path: Path, engine: str, context: str = "") -> list[Segment]:
@@ -37,12 +41,14 @@ def _vibevoice(path: Path, context: str) -> list[Segment]:
     try:
         for part, start in enumerate(range(0, len(mono), step)):
             offset = start / VIBEVOICE_SR
-            result = model.generate(
-                mx.array(mono[start : start + step]),
-                sampling_rate=VIBEVOICE_SR,
-                context=context or None,
-                max_tokens=32768,
-            )
+            chunk = mx.array(mono[start : start + step])
+            # Fast speech is ~5 tokens/s incl. the JSON framing; the cap stops a repetition loop
+            # ("this is a test. this is a test. …") from running for many minutes.
+            cap = max_tokens_for(len(mono[start : start + step]) / VIBEVOICE_SR)
+            kwargs = dict(sampling_rate=VIBEVOICE_SR, context=context or None, max_tokens=cap)
+            result = model.generate(chunk, **kwargs)
+            if not result.segments:  # looped until the cap (output cut off, unparseable): retry with a penalty
+                result = model.generate(chunk, **kwargs, repetition_penalty=1.15)
             for s in result.segments or []:
                 text = (s.get("text") or s.get("content") or "").strip()
                 if not text or _NON_SPEECH.fullmatch(text):
@@ -53,7 +59,7 @@ def _vibevoice(path: Path, context: str) -> list[Segment]:
                 segments.append(Segment(float(s["start"]) + offset, float(s["end"]) + offset, text, speaker))
     finally:
         del model
-        mx.clear_cache()  # free the ~18 GB before the summary model loads
+        mx.clear_cache()  # free the ASR model before the summary model loads
     return segments
 
 

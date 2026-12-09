@@ -1,4 +1,4 @@
-"""Command line: `verbatim list`, `verbatim run`, `verbatim config`."""
+"""Command line: `verbatim list`, `verbatim run`, `verbatim record`, `verbatim config`."""
 
 from __future__ import annotations
 
@@ -6,9 +6,9 @@ import argparse
 from pathlib import Path
 
 from . import __doc__ as PACKAGE_DOC
-from . import anarlog
+from . import anarlog, recordings
 from .audio import require_ffmpeg
-from .config import ASR_MODELS, Settings, config_path
+from .config import ASR_MODELS, SMALL_MAC, Settings, config_path, ram_gb
 from .pipeline import RunOptions, is_done, output_folder, run
 from .speakers import parse_renames
 from .transcript import output_index
@@ -27,9 +27,12 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
 
     def common(p: argparse.ArgumentParser) -> None:
         p.add_argument("--sessions-dir", type=Path, default=settings.sessions_dir, help="Anarlog sessions folder")
+        p.add_argument(
+            "--recordings-dir", type=Path, default=settings.recordings_dir, help="`verbatim record` recordings folder"
+        )
         p.add_argument("--output", type=Path, default=settings.output_dir, help="where results are written")
 
-    p_list = sub.add_parser("list", help="show Anarlog sessions (✓ = summary exists)")
+    p_list = sub.add_parser("list", help="show recordings: Anarlog + `verbatim record` (✓ = summary exists)")
     p_list.add_argument("-n", type=int, default=0, metavar="N", help="only the N most recent")
     common(p_list)
 
@@ -75,19 +78,43 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     p_run.add_argument("--debug", action="store_true", help="print full tracebacks on failure")
     common(p_run)
 
+    p_rec = sub.add_parser(
+        "record",
+        help="record a call (your mic + call audio) until Ctrl-C, then transcribe + summarize it",
+        description="Records your microphone (channel 1) and the call / system audio (channel 2) with the "
+        "verbatim-rec helper. Press Ctrl-C to stop. Make sure everyone on the call agrees to being recorded.",
+    )
+    p_rec.add_argument("--title", help="name for the recording (default: the current calendar event, else 'Recording')")
+    p_rec.add_argument("--app", help="only record audio from this app (name or bundle id substring, e.g. zoom)")
+    p_rec.add_argument("--mic", help="microphone to use (name substring; default: system default input)")
+    p_rec.add_argument("--duration", type=float, metavar="SECONDS", help="stop automatically after this long")
+    p_rec.add_argument("--no-calendar", action="store_true", help="don't look up the current calendar event")
+    p_rec.add_argument("--no-process", action="store_true", help="only record; transcribe later with `verbatim run`")
+    p_rec.add_argument("--no-summary", action="store_true", help="transcribe but don't summarize")
+    p_rec.add_argument("--hotwords", default="", help="extra names/jargon for this call")
+    p_rec.add_argument("--debug", action="store_true", help="print full tracebacks on failure")
+    common(p_rec)
+
     sub.add_parser("config", help="show the config file location and effective settings")
     return ap
+
+
+def all_sessions(args: argparse.Namespace) -> list[anarlog.Session]:
+    """Anarlog sessions + verbatim's own recordings, newest first."""
+    sessions = anarlog.discover(args.sessions_dir) if args.sessions_dir.exists() else []
+    sessions += recordings.discover(args.recordings_dir)
+    return sorted(sessions, key=lambda s: s.date, reverse=True)
 
 
 def cmd_list(args: argparse.Namespace) -> int:
     opts = RunOptions(output_dir=args.output)
     index = output_index(args.output)
-    sessions = anarlog.discover(args.sessions_dir)
+    sessions = all_sessions(args)
     for s in sessions[: args.n or None]:
         mark = "✓" if is_done(s, opts, index) else " "
         print(f"{mark} {s.id[:8]}  {s.date:%Y-%m-%d %H:%M}  {s.title}")
     if not sessions:
-        print(f"No recordings found in {args.sessions_dir}")
+        print(f"No recordings found in {args.sessions_dir} or {args.recordings_dir}")
     return 0
 
 
@@ -107,7 +134,7 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
         summarize=not args.no_summary,
         debug=args.debug,
     )
-    sessions = anarlog.discover(args.sessions_dir) if args.sessions_dir.exists() else []
+    sessions = all_sessions(args)
     if args.targets:
         sessions = anarlog.resolve(args.targets, sessions)
     elif not args.force:
@@ -124,11 +151,50 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
     return 1 if failed else 0
 
 
+def cmd_record(args: argparse.Namespace, settings: Settings) -> int:
+    require_ffmpeg()
+    recordings.recorder_exe()  # fail early with build instructions if the helper is missing
+    folder = recordings.new_folder(args.recordings_dir)
+    print(f"Recording to {folder} — press Ctrl-C to stop.")
+    code = recordings.record(
+        folder,
+        title=args.title,
+        app=args.app,
+        mic=args.mic,
+        duration=args.duration,
+        calendar=not args.no_calendar,
+    )
+    session = recordings.load(folder)
+    if not session:
+        print(f"No audio was recorded (recorder exit code {code}).")
+        return code or 1
+    print(f"Saved {session.audio} ({session.title}).")
+    if args.no_process:
+        print(f"Transcribe it later with: verbatim run {session.id}")
+        return 0
+    opts = RunOptions(
+        output_dir=args.output,
+        engine=settings.engine,
+        llm=settings.llm,
+        me=settings.name,
+        mic_channel=1,  # verbatim-rec always writes the mic on channel 1
+        hotwords=_merge_hotwords(settings.hotwords, args.hotwords),
+        summarize=not args.no_summary,
+        debug=args.debug,
+    )
+    failed = run([session], opts)
+    if not failed:
+        print(f"Done: {output_folder(session, opts)}")
+    return 1 if failed else 0
+
+
 def cmd_config(settings: Settings) -> int:
     path = config_path()
     print(f"config file: {path} ({'found' if path.exists() else 'not created yet; built-in defaults in use'})")
     for key, value in vars(settings).items():
         print(f"  {key} = {str(value)!r}")
+    size = "small (< 32 GB): 4-bit / 9B models" if SMALL_MAC else "large: full-size models"
+    print(f"memory: {ram_gb():.0f} GB, {size}; speech model {ASR_MODELS['vibevoice']}")
     return 0
 
 
@@ -142,6 +208,8 @@ def main(argv: list[str] | None = None) -> int:
         return cmd_list(args)
     if args.command == "config":
         return cmd_config(settings)
+    if args.command == "record":
+        return cmd_record(args, settings)
     try:
         return cmd_run(args, settings)
     except ValueError as e:  # bad --rename etc.

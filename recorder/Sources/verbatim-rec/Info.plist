@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key>
+    <string>dev.verbatim.recorder</string>
+    <key>CFBundleName</key>
+    <string>verbatim-rec</string>
+    <key>CFBundleShortVersionString</key>
+    <string>0.1.0</string>
+    <key>CFBundleVersion</key>
+    <string>1</string>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>verbatim-rec records your microphone into channel 1 of the meeting recording.</string>
+    <key>NSAudioCaptureUsageDescription</key>
+    <string>verbatim-rec records the call audio (other participants) into channel 2 of the meeting recording.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>verbatim-rec reads the current calendar event to name the recording and list attendees.</string>
+</dict>
+</plist>
