@@ -56,7 +56,9 @@ def label_from_channels(
         acc[0] += (_db(mic[a:b]) - _db(call[a:b])) * dur
         acc[1] += dur
     mic_heavy = {spk: tot / dur for spk, (tot, dur) in balance.items()}
-    mine = {spk for spk, (on_mic_s, on_call_s) in seconds.items() if on_mic_s > on_call_s}
+    # Your voice is louder on the mic than on the call channel; call audio echoed into the mic never is.
+    # This floor also covers calls where every diarized id passes the relative test, so `others` is empty.
+    mine = {spk for spk, (on_mic_s, on_call_s) in seconds.items() if on_mic_s > on_call_s and mic_heavy[spk] > 0}
     others = set(seconds) - mine
     if others:
         # Guard against speaker echo: your voice is far more mic-heavy than anyone on the call side

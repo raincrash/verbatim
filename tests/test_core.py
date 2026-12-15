@@ -73,6 +73,19 @@ def test_label_from_channels_ignores_call_audio_echoed_into_mic():
     assert [s.speaker for s in segs] == ["Speaker 1", "Speaker 2"]
 
 
+def test_label_from_channels_echo_with_every_speaker_on_one_side():
+    # Diarization puts everyone under one id, so there is no call side to compare against. The mic only
+    # hears the call through the speakers (≈20 dB quieter), but a louder stretch later on the call channel
+    # makes the first half look relatively "mic-heavy". Still nobody may be labelled as you.
+    rng = np.random.default_rng(1)
+    call = rng.normal(0, 0.3, 20 * SR).astype(np.float32)
+    call[10 * SR :] *= 3
+    mic = rng.normal(0, 0.03, 20 * SR).astype(np.float32)
+    segs = [Segment(0, 5, "a", "0"), Segment(5, 10, "b", "0")]
+    label_from_channels(segs, np.stack([mic, call], axis=1), SR, me="Alice", them="Them", mic_channel=0)
+    assert [s.speaker for s in segs] == ["Speaker 1", "Speaker 1"]
+
+
 def test_label_from_channels_without_ids():
     segs = [Segment(0, 5, "a"), Segment(5, 10, "b")]
     label_from_channels(segs, _two_channel_call(), SR, me="Alice", them="Them", mic_channel=0)
