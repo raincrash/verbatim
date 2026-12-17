@@ -6,6 +6,8 @@ import numpy as np
 
 from .transcript import Segment
 
+MIN_MIC_MARGIN_DB = 10.0  # how much more mic-heavy than the call side "you" must be
+
 
 def _db(x: np.ndarray) -> float:
     return float(20 * np.log10(np.sqrt(np.mean(x**2)) + 1e-9))
@@ -44,12 +46,30 @@ def label_from_channels(
         return
 
     seconds: dict[str, list[float]] = {}  # speaker id -> [seconds on mic, seconds on call]
+    balance: dict[str, list[float]] = {}  # speaker id -> [sum of (mic dB - call dB) * duration, total duration]
     for s in segments:
-        seconds.setdefault(s.speaker, [0.0, 0.0])[0 if on_mic(s) else 1] += max(s.end - s.start, 0.1)
+        dur = max(s.end - s.start, 0.1)
+        seconds.setdefault(s.speaker, [0.0, 0.0])[0 if on_mic(s) else 1] += dur
+        a = int(s.start * sample_rate)
+        b = max(int(s.end * sample_rate), a + 1)
+        acc = balance.setdefault(s.speaker, [0.0, 0.0])
+        acc[0] += (_db(mic[a:b]) - _db(call[a:b])) * dur
+        acc[1] += dur
+    mic_heavy = {spk: tot / dur for spk, (tot, dur) in balance.items()}
+    # Your voice is louder on the mic than on the call channel; call audio echoed into the mic never is.
+    # This floor also covers calls where every diarized id passes the relative test, so `others` is empty.
+    mine = {spk for spk, (on_mic_s, on_call_s) in seconds.items() if on_mic_s > on_call_s and mic_heavy[spk] > 0}
+    others = set(seconds) - mine
+    if others:
+        # Guard against speaker echo: your voice is far more mic-heavy than anyone on the call side
+        # (>20 dB in real calls). Call audio leaking into the mic (laptop speakers, or you never spoke)
+        # can fool the relative test above, but never by this much.
+        call_side = max(mic_heavy[spk] for spk in others)
+        mine = {spk for spk in mine if mic_heavy[spk] >= call_side + MIN_MIC_MARGIN_DB}
     names: dict[str, str] = {}
     k = 1
-    for spk, (on_mic_s, on_call_s) in sorted(seconds.items(), key=lambda kv: -sum(kv[1])):
-        if on_mic_s > on_call_s:
+    for spk, _ in sorted(seconds.items(), key=lambda kv: -sum(kv[1])):
+        if spk in mine:
             names[spk] = me
         else:
             names[spk] = f"Speaker {k}"

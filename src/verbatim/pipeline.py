@@ -68,7 +68,9 @@ def transcribe_session(session: anarlog.Session, opts: RunOptions, folder: Path)
         return transcript
 
     t0 = time.time()
-    names = anarlog.participant_names(session.id) if session.from_anarlog else []
+    names = list(session.names)
+    if session.from_anarlog:
+        names += anarlog.participant_names(session.id)
     title = session.title if session.title != "Untitled" else ""
     context = "; ".join(x for x in [title, ", ".join(names), opts.hotwords] if x)
     segments = transcribe(session.audio, opts.engine, context)

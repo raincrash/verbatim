@@ -19,7 +19,7 @@ Never hand-edit `transcript.md`/`summary.md` to fix labels — use `--rename` so
 - User settings: `~/.config/verbatim/config.toml` (`verbatim config` prints them). Personal defaults (name, hotwords) belong there, never in the repo.
 - Outputs: `output/` (gitignored, personal data). Folders are matched to sessions by the `id` in `transcript.json`, so folder names may differ from titles.
 - Anarlog data is read-only: `~/Library/Application Support/anarlog/sessions/<id>/audio.mp3` and `anarlog --json meetings list|get`.
-- Memory: the ASR model (~18 GB) and the LLM (~20 GB) run in separate phases on purpose so 48 GB Macs work — keep it that way.
+- Memory: the ASR model and the LLM run in separate phases on purpose (big Macs: ~18 GB + ~20 GB; <32 GB Macs get 4-bit/9B models, ~6 GB each, picked in `config.py`) — keep it that way.
 
 ## Working on the code
 

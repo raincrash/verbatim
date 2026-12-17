@@ -1,8 +1,9 @@
 # verbatim
 
-Local, speaker-labelled transcripts and meeting notes for [Anarlog](https://anarlog.so) recordings — or any audio/video file — on Apple Silicon. Nothing leaves the machine: speech recognition, speaker detection and summaries all run locally with [MLX](https://github.com/ml-explore/mlx).
+Local, speaker-labelled transcripts and meeting notes for calls you record with `verbatim record`, [Anarlog](https://anarlog.so) recordings, or any audio/video file — on Apple Silicon. Nothing leaves the machine: speech recognition, speaker detection and summaries all run locally with [MLX](https://github.com/ml-explore/mlx).
 
 ```bash
+verbatim record                                 # record a call; Ctrl-C to stop, then transcribe + summarize
 verbatim list                                   # recordings, ✓ = already summarized
 verbatim run --latest 1                         # transcribe + summarize the newest recording
 verbatim run abc12345 --hotwords "Bob, Acme"    # a specific session, with names spelled right
@@ -27,9 +28,53 @@ Output goes to `output/<date>_<title>/`:
    This relabels the existing transcript in seconds and rewrites the summary with the real names.
 4. If a name is consistently misheard, add it to `--hotwords` and redo the transcript with `--force`.
 
+## Recording calls
+
+`verbatim record` captures your microphone and the call audio (Zoom, Meet, Teams, … — anything playing on the Mac) into one stereo file: channel 1 = you, channel 2 = the call. That's the layout the speaker labelling needs, so you get your name on your lines automatically. Press Ctrl-C to stop; the recording is then transcribed and summarized.
+
+| Flag | Meaning |
+|---|---|
+| `--title "Acme sync"` | name the recording (default: the calendar event happening now, else "Recording") |
+| `--app zoom` | only capture this app's audio (name or bundle id substring); default: all system audio |
+| `--mic NAME` | microphone (name substring); default: the system default input |
+| `--duration SECONDS` | stop automatically |
+| `--no-calendar` | don't look up the current calendar event (by default its title and attendee names are used, attendees as hotwords) |
+| `--no-process` | only record; run `verbatim run <id>` later |
+| `--no-summary`, `--hotwords` | as for `run` |
+
+Recordings live in `~/Library/Application Support/verbatim/recordings/<id>/` (`audio.flac` + `meta.json`) and show up in `verbatim list` next to Anarlog sessions.
+
+- **Consent:** tell everyone you're recording. In many countries (e.g. Germany, §201 StGB) recording a conversation without consent is a crime.
+- **Headphones** give the cleanest you-vs-them split; with speakers your mic also hears the call, which the labelling usually still sorts out.
+- **Bluetooth headset mics** (AirPods etc.) drop to low-quality "call" audio; prefer the Mac's mic or a wired one.
+- The first recording asks for Microphone, System Audio Recording and Calendar access for the app you run it from (your terminal).
+
+**Menu bar app:** `recorder/build.sh` also installs `~/Applications/Verbatim.app`, so you don't need a terminal: start/stop from the menu bar, a notification when the summary is ready, and a reminder when a call seems to start (mic in use or a calendar meeting begins). Turn on "Open at Login" in its menu.
+
+The recorder is a small Swift helper (`recorder/`, Core Audio process taps, macOS 14.2+). Build it once:
+
+```bash
+cd recorder && ./build.sh      # builds, signs ad hoc, installs ~/.local/bin/verbatim-rec
+```
+
 ## Setup (once per Mac)
 
-Needs an Apple Silicon Mac with ≥48 GB RAM, [uv](https://docs.astral.sh/uv/) and ffmpeg.
+Needs an Apple Silicon Mac with ≥16 GB RAM. The easy way:
+
+```bash
+git clone https://github.com/raincrash/verbatim.git && cd verbatim && ./setup.sh
+```
+
+It installs ffmpeg + uv (via Homebrew), the `verbatim` command and the recorder, asks your name, and downloads the models that fit the Mac:
+
+| Memory | Speech model | Summary model | Download |
+|---|---|---|---|
+| ≥32 GB | VibeVoice-ASR bf16 (~18 GB) | Qwen3.6-35B-A3B 4-bit (~20 GB) | ~37 GB |
+| <32 GB (e.g. 16 GB) | VibeVoice-ASR 4-bit (~6 GB), 25-min passes, peak ~8 GB | Qwen3.5-9B 4-bit (~6 GB) | ~12 GB |
+
+`verbatim config` shows which one is in use; `llm` in the config file overrides the summary model. Close heavy apps while it transcribes on a 16 GB Mac.
+
+Or by hand ([uv](https://docs.astral.sh/uv/) and ffmpeg needed):
 
 ```bash
 brew install ffmpeg uv
@@ -39,8 +84,8 @@ uv tool install --editable . --force     # global `verbatim` command; code edits
 mkdir -p ~/.config/verbatim && echo 'name = "Alice"' > ~/.config/verbatim/config.toml   # your name
 ```
 
-Models download to `~/.cache/huggingface` on first use (~37 GB total).
-Anarlog is optional. If it's installed, its recordings are found automatically and its CLI (`anarlog`) is used read-only for titles and dates; without the CLI, sessions are still found, just titled "Untitled". Without Anarlog, pass file paths to `verbatim run`.
+Models download to `~/.cache/huggingface` on first use.
+Anarlog is optional. If it's installed, its recordings are found automatically and its CLI (`anarlog`) is used read-only for titles and dates; without the CLI, sessions are still found, just titled "Untitled". Without Anarlog, record with `verbatim record` or pass file paths to `verbatim run`.
 
 ## Settings
 
@@ -54,6 +99,7 @@ llm = "mlx-community/Qwen3.6-35B-A3B-4bit"
 mic_channel = 1                   # Anarlog records your mic on channel 1
 output_dir = "~/Documents/verbatim"
 sessions_dir = "~/Library/Application Support/anarlog/sessions"
+recordings_dir = "~/Library/Application Support/verbatim/recordings"   # verbatim record
 ```
 
 ## All `run` options
@@ -80,7 +126,7 @@ sessions_dir = "~/Library/Application Support/anarlog/sessions"
 | `--engine whisper` | [`whisper-large-v3-turbo`](https://huggingface.co/mlx-community/whisper-large-v3-turbo) | 99 languages / code-switching; no diarization |
 | Summary | [`Qwen3.6-35B-A3B` 4-bit](https://huggingface.co/mlx-community/Qwen3.6-35B-A3B-4bit) via `mlx-lm` | MoE, ~3B active params, ~20 GB |
 
-**Who is you?** Anarlog records your mic on channel 1 and the call audio on channel 2. The diarized speaker heard mostly on the mic gets your name; everyone else is "Speaker 1, 2, …" by talk time. Files without separate channels just get "Speaker 1, 2, …".
+**Who is you?** Anarlog and `verbatim record` both record your mic on channel 1 and the call audio on channel 2. The diarized speaker heard mostly on the mic gets your name; everyone else is "Speaker 1, 2, …" by talk time. Files without separate channels just get "Speaker 1, 2, …".
 
 Recordings over 55 min are split into parts; diarization restarts per part, so speakers in later parts are suffixed `/p2`, `/p3` (you are still detected in every part).
 
@@ -98,15 +144,18 @@ Code map (`src/verbatim/`):
 
 | Module | Responsibility |
 |---|---|
-| `cli.py` | argument parsing, `list` / `run` / `config` commands |
+| `cli.py` | argument parsing, `list` / `run` / `record` / `config` commands |
 | `config.py` | model ids, defaults, `config.toml` loading |
-| `anarlog.py` | finding sessions + metadata via the `anarlog` CLI, resolving CLI targets |
+| `anarlog.py` | the `Session` type; finding sessions + metadata via the `anarlog` CLI, resolving CLI targets |
+| `recordings.py` | verbatim's own recordings (`meta.json`) and driving the `verbatim-rec` helper |
 | `audio.py` | ffmpeg decoding |
 | `asr.py` | the three speech-to-text engines |
 | `speakers.py` | mic-vs-call speaker labelling, numbering, `--rename` |
 | `transcript.py` | `Segment`/`Transcript` data, Markdown rendering, output folder lookup |
 | `summary.py` | the summary prompt and the mlx-lm wrapper |
 | `pipeline.py` | the two-phase transcribe → summarize run |
+
+`recorder/` is the Swift helper `verbatim-rec` (mic + process-tap capture → stereo FLAC); see `recorder/README.md`.
 
 ## License
 

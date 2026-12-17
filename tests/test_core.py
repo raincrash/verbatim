@@ -61,6 +61,31 @@ def test_label_from_channels_with_diarized_ids():
     assert [s.speaker for s in segs] == ["Alice", "Alice", "Speaker 1"]
 
 
+def test_label_from_channels_ignores_call_audio_echoed_into_mic():
+    # Nobody speaks into the mic: both voices are call audio, and the mic only hears them through
+    # the speakers (15 dB quieter). Neither may be labelled as you.
+    rng = np.random.default_rng(0)
+    call = rng.normal(0, 0.3, 10 * SR).astype(np.float32)
+    mic = call * 10 ** (-15 / 20) + rng.normal(0, 0.001, 10 * SR).astype(np.float32)
+    call[5 * SR :] *= 0.8  # the second voice is quieter on the call channel but echoes as loud (≈2 dB apart)
+    segs = [Segment(0, 5, "a", "0"), Segment(5, 10, "b", "1")]
+    label_from_channels(segs, np.stack([mic, call], axis=1), SR, me="Alice", them="Them", mic_channel=0)
+    assert [s.speaker for s in segs] == ["Speaker 1", "Speaker 2"]
+
+
+def test_label_from_channels_echo_with_every_speaker_on_one_side():
+    # Diarization puts everyone under one id, so there is no call side to compare against. The mic only
+    # hears the call through the speakers (≈20 dB quieter), but a louder stretch later on the call channel
+    # makes the first half look relatively "mic-heavy". Still nobody may be labelled as you.
+    rng = np.random.default_rng(1)
+    call = rng.normal(0, 0.3, 20 * SR).astype(np.float32)
+    call[10 * SR :] *= 3
+    mic = rng.normal(0, 0.03, 20 * SR).astype(np.float32)
+    segs = [Segment(0, 5, "a", "0"), Segment(5, 10, "b", "0")]
+    label_from_channels(segs, np.stack([mic, call], axis=1), SR, me="Alice", them="Them", mic_channel=0)
+    assert [s.speaker for s in segs] == ["Speaker 1", "Speaker 1"]
+
+
 def test_label_from_channels_without_ids():
     segs = [Segment(0, 5, "a"), Segment(5, 10, "b")]
     label_from_channels(segs, _two_channel_call(), SR, me="Alice", them="Them", mic_channel=0)
@@ -156,3 +181,36 @@ def test_prompt_mentions_recorder_and_names():
     assert "Carol, Dave" in p and "Speaker 1" in p
     p = build_prompt("Call", "Mon", "x", ["Speaker 1"], me="Alice")
     assert "do not guess" in p
+
+
+def test_recordings_discover_reads_meta(tmp_path: Path):
+    from verbatim import recordings
+
+    older, newer, empty = tmp_path / "20260101-090000", tmp_path / "20260102-090000", tmp_path / "20260103-090000"
+    for d in (older, newer, empty):
+        d.mkdir()
+    (older / "audio.flac").write_bytes(b"x")
+    (newer / "audio.partial.caf").write_bytes(b"x")  # crash-recovered recording still counts
+    (newer / "meta.json").write_text(
+        '{"title": "Acme sync", "started_at": "2026-01-02T09:00:00+01:00", "attendees": ["Alice", "Bob", ""]}'
+    )
+    (older / "meta.json").write_text('{"calendar_event": "Standup", "started_at": "2026-01-01T09:00:00+01:00"}')
+
+    found = recordings.discover(tmp_path)
+    assert [s.id for s in found] == [newer.name, older.name]  # newest first; no-audio folder skipped
+    assert found[0].title == "Acme sync" and found[0].names == ["Alice", "Bob"]
+    assert found[0].audio.name == "audio.partial.caf" and not found[0].from_anarlog
+    assert found[1].title == "Standup"  # falls back to the calendar event
+    assert recordings.discover(tmp_path / "missing") == []
+
+
+def test_record_command_parses():
+    args = build_parser(Settings()).parse_args(["record", "--title", "Acme sync", "--duration", "5", "--no-process"])
+    assert args.command == "record" and args.title == "Acme sync" and args.duration == 5 and args.no_process
+
+
+def test_vibevoice_token_cap_scales_with_audio():
+    from verbatim.asr import max_tokens_for
+
+    assert max_tokens_for(23) < 600  # a short clip can't loop for minutes
+    assert max_tokens_for(55 * 60) == 32768  # long passes keep the full budget
