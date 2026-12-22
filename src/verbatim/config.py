@@ -61,6 +61,7 @@ class Settings:
     sessions_dir: Path = field(default_factory=lambda: ANARLOG_SESSIONS_DIR)
     recordings_dir: Path = field(default_factory=lambda: RECORDINGS_DIR)  # made by `verbatim record`
     output_dir: Path = field(default_factory=_default_output_dir)
+    shared_dir: Path | None = None  # `verbatim push` copies recordings here for another Mac (e.g. iCloud Drive)
 
     @classmethod
     def load(cls, path: Path | None = None) -> Settings:
@@ -72,7 +73,7 @@ class Settings:
         unknown = set(data) - known
         if unknown:
             raise ValueError(f"{path}: unknown setting(s) {sorted(unknown)}; allowed: {sorted(known)}")
-        for key in ("sessions_dir", "recordings_dir", "output_dir"):
+        for key in ("sessions_dir", "recordings_dir", "output_dir", "shared_dir"):
             if key in data:
                 data[key] = Path(data[key]).expanduser()
         if data.get("engine", "vibevoice") not in ASR_MODELS:

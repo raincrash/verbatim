@@ -86,6 +86,31 @@ def test_label_from_channels_echo_with_every_speaker_on_one_side():
     assert [s.speaker for s in segs] == ["Speaker 1", "Speaker 1"]
 
 
+def _mic_only_recording() -> np.ndarray:
+    """10 s of speech with pauses on the mic (0.5 s on / 0.5 s off); the call channel is digital silence."""
+    rng = np.random.default_rng(2)
+    mic = rng.normal(0, 0.001, 10 * SR).astype(np.float32)
+    for i in range(0, 10, 1):
+        mic[i * SR : i * SR + SR // 2] += rng.normal(0, 0.3, SR // 2)
+    return np.stack([mic, np.zeros_like(mic)], axis=1)
+
+
+@pytest.mark.parametrize("speaker", ["", "0"])
+def test_label_from_channels_silent_call_channel_is_you(speaker):
+    # Nothing played on the call side (a voice memo, an in-person chat). Pauses keep each segment below the
+    # mic's typical level, which must not make an all-zero call channel look "louder".
+    segs = [Segment(0, 10, "a", speaker)]
+    label_from_channels(segs, _mic_only_recording(), SR, me="Alice", them="Them", mic_channel=0)
+    assert [s.speaker for s in segs] == ["Alice"]
+
+
+def test_label_from_channels_silent_call_channel_several_speakers():
+    # Several people in the room, all heard only on the mic: there is no way to tell which one is you.
+    segs = [Segment(0, 5, "a", "0"), Segment(5, 10, "b", "1")]
+    label_from_channels(segs, _mic_only_recording(), SR, me="Alice", them="Them", mic_channel=0)
+    assert [s.speaker for s in segs] == ["Speaker 1", "Speaker 2"]
+
+
 def test_label_from_channels_without_ids():
     segs = [Segment(0, 5, "a"), Segment(5, 10, "b")]
     label_from_channels(segs, _two_channel_call(), SR, me="Alice", them="Them", mic_channel=0)

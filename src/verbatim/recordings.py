@@ -17,7 +17,8 @@ from pathlib import Path
 
 from .anarlog import Session
 
-AUDIO_NAMES = ("audio.flac", "audio.partial.caf", "audio.caf", "audio.wav")  # first match wins
+# First match wins; .mp3 is Anarlog audio copied by `verbatim push`.
+AUDIO_NAMES = ("audio.flac", "audio.partial.caf", "audio.caf", "audio.wav", "audio.mp3")
 RECORDER = "verbatim-rec"
 
 
@@ -51,11 +52,12 @@ def load(folder: Path) -> Session | None:
     )
 
 
-def discover(recordings_dir: Path) -> list[Session]:
-    """Every recording with audio, newest first."""
+def discover(recordings_dir: Path, *, require_meta: bool = False) -> list[Session]:
+    """Every recording with audio, newest first. `require_meta` skips folders still syncing from another Mac."""
     if not recordings_dir.is_dir():
         return []
-    sessions = [s for d in recordings_dir.iterdir() if d.is_dir() and (s := load(d))]
+    folders = [d for d in recordings_dir.iterdir() if d.is_dir() and (not require_meta or read_meta(d))]
+    sessions = [s for d in folders if (s := load(d))]
     return sorted(sessions, key=lambda s: s.date, reverse=True)
 
 

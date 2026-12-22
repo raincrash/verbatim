@@ -7,6 +7,7 @@ import numpy as np
 from .transcript import Segment
 
 MIN_MIC_MARGIN_DB = 10.0  # how much more mic-heavy than the call side "you" must be
+SILENT_CHANNEL_DB = -90.0  # a call channel quieter than this over the whole recording carried no audio
 
 
 def _db(x: np.ndarray) -> float:
@@ -32,6 +33,18 @@ def label_from_channels(
     def ref_level(ch: np.ndarray) -> float:  # typical level while that channel is active
         levels = np.array([_db(ch[i * win : (i + 1) * win]) for i in range(n)])
         return float(np.median(levels[levels >= np.percentile(levels, 60)]))
+
+    if _db(call) < SILENT_CHANNEL_DB:
+        # Nothing played on the call side (a voice memo, an in-person chat): the relative test below would
+        # compare against digital silence, so every voice comes from the mic. With one voice that is you;
+        # with several in the room there is no way to tell which one, so just number them.
+        ids = {s.speaker for s in segments}
+        if len(ids) > 1:
+            number_speakers(segments)
+        else:
+            for s in segments:
+                s.speaker = me
+        return
 
     mic_ref, call_ref = ref_level(mic), ref_level(call)
 

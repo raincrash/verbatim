@@ -1,12 +1,15 @@
-"""Command line: `verbatim list`, `verbatim run`, `verbatim record`, `verbatim config`."""
+"""Command line: `verbatim list`, `verbatim run`, `verbatim record`, `verbatim push`, `verbatim config`."""
 
 from __future__ import annotations
 
 import argparse
+import sys
+from datetime import datetime
 from pathlib import Path
 
 from . import __doc__ as PACKAGE_DOC
 from . import anarlog, recordings
+from . import push as push_mod
 from .audio import require_ffmpeg
 from .config import ASR_MODELS, SMALL_MAC, Settings, config_path, ram_gb
 from .pipeline import RunOptions, is_done, output_folder, run
@@ -95,21 +98,34 @@ def build_parser(settings: Settings) -> argparse.ArgumentParser:
     p_rec.add_argument("--debug", action="store_true", help="print full tracebacks on failure")
     common(p_rec)
 
+    p_push = sub.add_parser(
+        "push",
+        help="copy finished recordings to shared_dir (e.g. iCloud Drive) for another Mac to transcribe",
+        description="One-way copy of finished recordings to <shared_dir>/recordings. Originals are never changed.",
+    )
+    group = p_push.add_mutually_exclusive_group()
+    group.add_argument("--install", action="store_true", help="run this every 5 minutes in the background")
+    group.add_argument("--uninstall", action="store_true", help="stop the background job")
+
     sub.add_parser("config", help="show the config file location and effective settings")
     return ap
 
 
-def all_sessions(args: argparse.Namespace) -> list[anarlog.Session]:
-    """Anarlog sessions + verbatim's own recordings, newest first."""
+def all_sessions(args: argparse.Namespace, shared_dir: Path | None = None) -> list[anarlog.Session]:
+    """Anarlog sessions + verbatim's own recordings + those pushed by another Mac, newest first."""
     sessions = anarlog.discover(args.sessions_dir) if args.sessions_dir.exists() else []
     sessions += recordings.discover(args.recordings_dir)
+    if shared_dir:
+        here = {s.id for s in sessions}  # prefer this Mac's originals over its own pushed copies
+        shared = recordings.discover(shared_dir / "recordings", require_meta=True)
+        sessions += [s for s in shared if s.id not in here]
     return sorted(sessions, key=lambda s: s.date, reverse=True)
 
 
-def cmd_list(args: argparse.Namespace) -> int:
+def cmd_list(args: argparse.Namespace, settings: Settings) -> int:
     opts = RunOptions(output_dir=args.output)
     index = output_index(args.output)
-    sessions = all_sessions(args)
+    sessions = all_sessions(args, settings.shared_dir)
     for s in sessions[: args.n or None]:
         mark = "✓" if is_done(s, opts, index) else " "
         print(f"{mark} {s.id[:8]}  {s.date:%Y-%m-%d %H:%M}  {s.title}")
@@ -134,7 +150,7 @@ def cmd_run(args: argparse.Namespace, settings: Settings) -> int:
         summarize=not args.no_summary,
         debug=args.debug,
     )
-    sessions = all_sessions(args)
+    sessions = all_sessions(args, settings.shared_dir)
     if args.targets:
         sessions = anarlog.resolve(args.targets, sessions)
     elif not args.force:
@@ -188,6 +204,29 @@ def cmd_record(args: argparse.Namespace, settings: Settings) -> int:
     return 1 if failed else 0
 
 
+def cmd_push(args: argparse.Namespace, settings: Settings) -> int:
+    if args.uninstall:
+        push_mod.uninstall_agent()
+        print("Background push stopped.")
+        return 0
+    result = push_mod.push(settings)
+    now = f"{datetime.now():%Y-%m-%d %H:%M}"
+    for label, items in (("copied", result.copied), ("updated details", result.updated)):
+        for item in items:
+            print(f"{now}  {label}: {item}")
+    if result.no_details:
+        print(f"{now}  skipped, no details from the anarlog CLI: {', '.join(i[:8] for i in result.no_details)}")
+    if sys.stdout.isatty() or args.install:  # keep the background job's log free of "nothing to do" lines
+        for item in result.waiting:
+            print(f"may still be recording, will retry: {item}")
+        if not (result.copied or result.updated):
+            print("Nothing new to copy.")
+    if args.install:
+        push_mod.install_agent()
+        print(f"Background push installed: every 5 minutes, log in {push_mod.AGENT_LOG}")
+    return 0
+
+
 def cmd_config(settings: Settings) -> int:
     path = config_path()
     print(f"config file: {path} ({'found' if path.exists() else 'not created yet; built-in defaults in use'})")
@@ -205,12 +244,14 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"config error: {e}") from e
     args = build_parser(settings).parse_args(argv)
     if args.command == "list":
-        return cmd_list(args)
+        return cmd_list(args, settings)
     if args.command == "config":
         return cmd_config(settings)
     if args.command == "record":
         return cmd_record(args, settings)
     try:
+        if args.command == "push":
+            return cmd_push(args, settings)
         return cmd_run(args, settings)
     except ValueError as e:  # bad --rename etc.
         raise SystemExit(str(e)) from e

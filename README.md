@@ -100,7 +100,43 @@ mic_channel = 1                   # Anarlog records your mic on channel 1
 output_dir = "~/Documents/verbatim"
 sessions_dir = "~/Library/Application Support/anarlog/sessions"
 recordings_dir = "~/Library/Application Support/verbatim/recordings"   # verbatim record
+shared_dir = "~/Library/Mobile Documents/com~apple~CloudDocs/verbatim"   # off by default; see below
 ```
+
+## Record on one Mac, transcribe on another
+
+Optional, and the one feature that puts audio outside the Mac: recordings go to whatever folder you choose. iCloud Drive is only end-to-end encrypted with Advanced Data Protection turned on.
+
+Put this in `config.toml` on **both** Macs (same Apple Account, iCloud Drive on):
+
+```toml
+shared_dir = "~/Library/Mobile Documents/com~apple~CloudDocs/verbatim"
+output_dir = "~/Library/Mobile Documents/com~apple~CloudDocs/verbatim/output"
+```
+
+- **Recording Mac:** `verbatim push` copies finished recordings (Anarlog and `verbatim record`) with their title, date and attendees to `<shared_dir>/recordings`. `verbatim push --install` does it every 5 minutes in the background; `--uninstall` stops it.
+- **Transcribing Mac:** `verbatim list` and `verbatim run` include the shared recordings. Anarlog isn't needed. Results land in the shared `output_dir`, so both Macs see them.
+
+### Setting up the transcribing Mac
+
+1. Sign in to the same Apple Account and turn on iCloud Drive.
+2. Clone the repo (or `git pull` in an existing clone) and run `./setup.sh`. It installs everything and downloads the models that fit this Mac.
+3. Add the shared folders to the config. This replaces any existing `shared_dir` / `output_dir` lines and keeps the rest:
+
+   ```bash
+   cfg=~/.config/verbatim/config.toml
+   icloud='~/Library/Mobile Documents/com~apple~CloudDocs/verbatim'
+   sed -i '' -E '/^(shared_dir|output_dir) *=/d' "$cfg"
+   printf 'shared_dir = "%s"\noutput_dir = "%s/output"\n' "$icloud" "$icloud" >> "$cfg"
+   ```
+4. `verbatim list` should show the calls from the recording Mac, with their titles. Allow access if macOS asks about iCloud Drive.
+5. `verbatim run --latest 1` to try one call, then `verbatim run` for everything without a summary.
+
+Transcribing is started by hand; only the copying is automatic. Don't run `verbatim push --install` here unless this Mac records calls too.
+
+If `verbatim list` is empty, open `iCloud Drive/verbatim/recordings` in Finder: a call appears once both its audio and its `meta.json` have arrived. If the folder isn't there, check the Apple Account, and check `~/Library/Logs/verbatim-push.log` on the recording Mac. The first read of a call can pause while iCloud downloads the audio.
+
+Originals are never changed and shared copies are never deleted automatically. Once a call is transcribed you can delete its folder under `recordings`; it won't be copied again.
 
 ## All `run` options
 

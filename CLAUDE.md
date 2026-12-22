@@ -13,6 +13,12 @@ Local transcription + meeting notes for [Anarlog](https://anarlog.so) recordings
 
 Never hand-edit `transcript.md`/`summary.md` to fix labels — use `--rename` so `transcript.json` (the source of truth) stays consistent.
 
+## When the user asks to set up this Mac to transcribe another Mac's recordings
+
+Follow README "Setting up the transcribing Mac". `./setup.sh` asks for the user's name when there is no config yet, so either have the user run it in their own terminal, or ask for the name and write `~/.config/verbatim/config.toml` first. Check with `verbatim config` (memory, models, `shared_dir`, `output_dir`), then `verbatim list`, then `verbatim run --latest 1` in the background before running everything.
+
+The iCloud copy is the user's opt-in through `shared_dir`. Don't turn it on, or run `verbatim push`, unless they ask.
+
 ## Project facts
 
 - Global command: `uv tool install --editable . --force` (editable: code edits apply immediately; reinstall only when `pyproject.toml` entry points/deps change).
