@@ -100,7 +100,24 @@ mic_channel = 1                   # Anarlog records your mic on channel 1
 output_dir = "~/Documents/verbatim"
 sessions_dir = "~/Library/Application Support/anarlog/sessions"
 recordings_dir = "~/Library/Application Support/verbatim/recordings"   # verbatim record
+shared_dir = "~/Library/Mobile Documents/com~apple~CloudDocs/verbatim"   # off by default; see below
 ```
+
+## Record on one Mac, transcribe on another
+
+Optional, and the one feature that puts audio outside the Mac: recordings go to whatever folder you choose. iCloud Drive is only end-to-end encrypted with Advanced Data Protection turned on.
+
+Put this in `config.toml` on **both** Macs (same Apple Account, iCloud Drive on):
+
+```toml
+shared_dir = "~/Library/Mobile Documents/com~apple~CloudDocs/verbatim"
+output_dir = "~/Library/Mobile Documents/com~apple~CloudDocs/verbatim/output"
+```
+
+- **Recording Mac:** `verbatim push` copies finished recordings (Anarlog and `verbatim record`) with their title, date and attendees to `<shared_dir>/recordings`. `verbatim push --install` does it every 5 minutes in the background; `--uninstall` stops it.
+- **Transcribing Mac:** `verbatim list` and `verbatim run` include the shared recordings. Anarlog isn't needed. Results land in the shared `output_dir`, so both Macs see them.
+
+Originals are never changed and shared copies are never deleted automatically. Once a call is transcribed you can delete its folder under `recordings`; it won't be copied again.
 
 ## All `run` options
 
